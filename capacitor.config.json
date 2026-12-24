@@ -1,0 +1,8 @@
+{
+  "appId": "com.studora.app",
+  "appName": "Studora",
+  "webDir": ".",
+  "server": {
+    "androidScheme": "https"
+  }
+}
