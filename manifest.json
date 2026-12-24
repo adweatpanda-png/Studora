@@ -1,17 +1,10 @@
 {
-  "name": "Studora — Student Productivity",
+  "name": "Studora Student Workspace",
   "short_name": "Studora",
-  "description": "A simple student productivity dashboard.",
-  "start_url": "./index.html",
+  "start_url": "./",
   "display": "standalone",
   "background_color": "#090711",
   "theme_color": "#090711",
-  "icons": [
-    {
-      "src": "icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    }
-  ]
+  "description": "Your personal student productivity workspace",
+  "icons": [{"src":"icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
 }
