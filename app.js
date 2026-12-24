@@ -1,9 +1,17 @@
 const $ = (id) => document.getElementById(id);
-const KEY = "studora_v3_data";
+let KEY = "studora_v3_guest_data";
 const blank = {tasks:[], revisions:[], schedule:[], minutes:0, sessions:0, activity:{}, streak:0};
-let data;
-try { data = {...blank, ...JSON.parse(localStorage.getItem(KEY) || "{}")}; } catch { data = {...blank}; }
-function save(){ localStorage.setItem(KEY, JSON.stringify(data)); renderAll(); }
+let data = {...blank, activity:{}};
+let supabaseClient = null;
+let authMode = "login";
+function loadLocalData(){try{data={...blank,...JSON.parse(localStorage.getItem(KEY)||"{}")};}catch{data={...blank,activity:{}};}renderAll();}
+function save(){localStorage.setItem(KEY,JSON.stringify(data));renderAll();}
+function setAuthMessage(message,type=""){const el=$("authMessage");el.textContent=message;el.className="auth-message show "+type;}
+function clearAuthMessage(){const el=$("authMessage");el.textContent="";el.className="auth-message";}
+function setAuthMode(mode){authMode=mode;clearAuthMessage();const signup=mode==="signup";$("authHeading").textContent=signup?"Create your Studora account":"Welcome back."; $("authIntro").textContent=signup?"Create an account to keep your study workspace organised.":"Sign in to continue your learning journey."; $("authSubmit").textContent=signup?"Create account":"Sign in"; $("authSwitch").innerHTML=signup?'Already have an account? <b>Sign in</b>':'New to Studora? <b>Create account</b>'; $("nameLabel").classList.toggle("hidden",!signup);$("authName").required=signup;$("authPassword").autocomplete=signup?"new-password":"current-password";$("forgotBtn").classList.toggle("hidden",signup);}
+function activateWorkspace(user,guest=false){KEY=guest?"studora_v3_guest_data":"studora_v3_user_"+user.id;loadLocalData();document.body.classList.add("authenticated");$("userEmail").textContent=guest?"Guest mode":(user.email||"Signed in");$("signOutBtn").textContent=guest?"Exit guest":"Sign out";$("signOutBtn").dataset.guest=guest?"true":"false";}
+function deactivateWorkspace(){document.body.classList.remove("authenticated");$("userEmail").textContent="";}
+
 function escapeHTML(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function todayKey(){return new Date().toISOString().slice(0,10);}
 function markActivity(){const k=todayKey();data.activity[k]=(data.activity[k]||0)+1;}
@@ -43,4 +51,48 @@ function renderAll(){renderTasks();renderSchedule();renderRevisions();$("session
 $("exportData").onclick=()=>{const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="studora-backup.json";a.click();URL.revokeObjectURL(a.href);};
 $("resetData").onclick=()=>{if(confirm("Delete all Studora data stored in this browser? Export a backup first if needed.")){data={...blank,activity:{}};save();}};
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
-renderAll();paintTimer();
+paintTimer();initAuth();
+// Supabase Authentication: email/password + Google OAuth.
+function configured(){const c=window.STUDORA_CONFIG||{};return c.SUPABASE_URL&&c.SUPABASE_ANON_KEY&&!c.SUPABASE_URL.includes("YOUR_PROJECT_ID")&&!c.SUPABASE_ANON_KEY.includes("YOUR_SUPABASE");}
+async function initAuth(){
+  setAuthMode("login");
+  $("authSwitch").onclick=()=>setAuthMode(authMode==="login"?"signup":"login");
+  $("guestBtn").onclick=()=>activateWorkspace({id:"guest"},true);
+  $("authForm").addEventListener("submit",async e=>{
+    e.preventDefault();clearAuthMessage();
+    if(!supabaseClient){setAuthMessage("Authentication isn't configured yet. Add your Supabase URL and anon/publishable key in config.js, then reload.","error");return;}
+    const email=$("authEmail").value.trim(),password=$("authPassword").value;
+    const btn=$("authSubmit");btn.disabled=true;btn.textContent=authMode==="signup"?"Creating account...":"Signing in...";
+    try{
+      if(authMode==="signup"){
+        const {data:result,error}=await supabaseClient.auth.signUp({email,password,options:{data:{full_name:$("authName").value.trim()},emailRedirectTo:window.location.href}});
+        if(error)throw error;
+        if(result.session){setAuthMessage("Account created. You're signed in!","success");activateWorkspace(result.user);}
+        else setAuthMessage("Account created. Check your inbox (and spam folder) for the verification link, then return here to sign in.","success");
+      }else{
+        const {data:result,error}=await supabaseClient.auth.signInWithPassword({email,password});
+        if(error)throw error;activateWorkspace(result.user);setAuthMessage("Signed in successfully.","success");
+      }
+    }catch(err){setAuthMessage(err.message||"Authentication failed. Please try again.","error");}
+    finally{btn.disabled=false;btn.textContent=authMode==="signup"?"Create account":"Sign in";}
+  });
+  $("googleBtn").onclick=async()=>{
+    clearAuthMessage();if(!supabaseClient){setAuthMessage("Add your Supabase URL and anon/publishable key in config.js first.","error");return;}
+    try{const {error}=await supabaseClient.auth.signInWithOAuth({provider:"google",options:{redirectTo:window.location.href}});if(error)throw error;}
+    catch(err){setAuthMessage(err.message||"Google sign-in could not start.","error");}
+  };
+  $("forgotBtn").onclick=async()=>{
+    clearAuthMessage();if(!supabaseClient){setAuthMessage("Configure Supabase before requesting a password reset.","error");return;}
+    const email=$("authEmail").value.trim();if(!email){setAuthMessage("Enter your email address first.","error");return;}
+    try{const {error}=await supabaseClient.auth.resetPasswordForEmail(email,{redirectTo:window.location.href});if(error)throw error;setAuthMessage("If an account exists for this email, a password reset link has been sent.","success");}
+    catch(err){setAuthMessage(err.message||"Could not send the reset email.","error");}
+  };
+  $("signOutBtn").onclick=async()=>{if($("signOutBtn").dataset.guest==="true"){deactivateWorkspace();setAuthMode("login");return;}if(supabaseClient)await supabaseClient.auth.signOut();deactivateWorkspace();setAuthMode("login");};
+  if(!configured()){setAuthMessage("Setup needed: add your Supabase project URL and anon/publishable key in config.js. You can use guest mode meanwhile.","error");return;}
+  if(!window.supabase?.createClient){setAuthMessage("Supabase library did not load. Check your internet connection and reload.","error");return;}
+  const c=window.STUDORA_CONFIG;supabaseClient=window.supabase.createClient(c.SUPABASE_URL,c.SUPABASE_ANON_KEY);
+  supabaseClient.auth.onAuthStateChange((event,session)=>{if(session?.user)activateWorkspace(session.user);else if(event==="SIGNED_OUT")deactivateWorkspace();});
+  const {data:sessionData,error}=await supabaseClient.auth.getSession();
+  if(error){setAuthMessage(error.message,"error");return;}
+  if(sessionData.session?.user)activateWorkspace(sessionData.session.user);
+}
